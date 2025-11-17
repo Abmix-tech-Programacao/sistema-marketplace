@@ -1,0 +1,219 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// Enum para role de usuário
+enum UserRole {
+  BUYER
+  SELLER
+  ADMIN
+}
+
+// Enum para status de vendedor
+enum SellerStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  SUSPENDED
+}
+
+// Enum para status de pedido
+enum OrderStatus {
+  PENDING_PAYMENT
+  PAID
+  ESCROW_HELD
+  COMPLETED
+  REFUNDED
+  DISPUTED
+}
+
+// Enum para status de pagamento
+enum PaymentStatus {
+  PENDING
+  PROCESSING
+  SUCCEEDED
+  FAILED
+  REFUNDED
+}
+
+// Modelo de Usuário (NextAuth compatible)
+model User {
+  id            String    @id @default(cuid())
+  name          String?
+  email         String    @unique
+  emailVerified DateTime?
+  image         String?
+  password      String?   // Para login com email/senha
+  role          UserRole  @default(BUYER)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  // Relacionamentos
+  accounts      Account[]
+  sessions      Session[]
+  seller        Seller?
+  orders        Order[]
+  reviews       Review[]
+
+  @@map("users")
+}
+
+// NextAuth Account model
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@map("accounts")
+}
+
+// NextAuth Session model
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("sessions")
+}
+
+// NextAuth VerificationToken model
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+  @@map("verification_tokens")
+}
+
+// Modelo de Vendedor
+model Seller {
+  id              String       @id @default(cuid())
+  userId          String       @unique
+  businessName    String?
+  bio             String?      @db.Text
+  status          SellerStatus @default(PENDING)
+  stripeAccountId String?      @unique // Para Stripe Connect
+  commission      Float        @default(0.20) // 20% padrão
+  balance         Float        @default(0)
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  // Relacionamentos
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  products Product[]
+  payments Payment[]
+
+  @@map("sellers")
+}
+
+// Modelo de Produto (Automação)
+model Product {
+  id          String   @id @default(cuid())
+  sellerId    String
+  title       String
+  description String   @db.Text
+  price       Float
+  category    String
+  fileUrl     String?  // URL do arquivo .zip ou link externo
+  imageUrl    String?
+  active      Boolean  @default(true)
+  sales       Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relacionamentos
+  seller  Seller  @relation(fields: [sellerId], references: [id], onDelete: Cascade)
+  orders  Order[]
+  reviews Review[]
+
+  @@map("products")
+}
+
+// Modelo de Pedido
+model Order {
+  id              String      @id @default(cuid())
+  userId          String
+  productId       String
+  status          OrderStatus @default(PENDING_PAYMENT)
+  amount          Float
+  commission      Float
+  sellerAmount    Float
+  deliveryUrl     String? // URL para download após pagamento
+  completedAt     DateTime?
+  escrowReleasedAt DateTime? // Quando o dinheiro foi liberado para o vendedor
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  // Relacionamentos
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  product Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  payment Payment?
+  review  Review?
+
+  @@map("orders")
+}
+
+// Modelo de Pagamento
+model Payment {
+  id                String        @id @default(cuid())
+  orderId           String        @unique
+  sellerId          String
+  stripePaymentId   String?       @unique // ID do Payment Intent do Stripe
+  stripeTransferId  String?       @unique // ID da transferência para o vendedor
+  status            PaymentStatus @default(PENDING)
+  amount            Float
+  platformFee       Float
+  sellerAmount      Float
+  paidAt            DateTime?
+  transferredAt     DateTime? // Quando foi transferido para o vendedor
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  // Relacionamentos
+  order  Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  seller Seller @relation(fields: [sellerId], references: [id], onDelete: Cascade)
+
+  @@map("payments")
+}
+
+// Modelo de Review
+model Review {
+  id        String   @id @default(cuid())
+  orderId   String   @unique
+  productId String
+  userId    String
+  rating    Int // 1-5
+  comment   String?  @db.Text
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relacionamentos
+  order   Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("reviews")
+}
